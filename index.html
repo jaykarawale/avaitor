@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aviator Crash Game (Demo)</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      background: linear-gradient(to bottom right, #e0f2fe, #fff);
+    }
+    .container {
+      max-width: 1000px;
+      margin: auto;
+      padding: 20px;
+    }
+    header { margin-bottom: 20px; }
+    h1 { font-size: 24px; margin-bottom: 5px; }
+    .board, .sidebar {
+      background: #fff;
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+    }
+    .layout { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+    .multiplier {
+      display: inline-block;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-family: monospace;
+      background: #ecfdf5;
+      color: #065f46;
+      font-size: 18px;
+    }
+    .crashed { background: #fee2e2; color: #991b1b; }
+    .plane {
+      width: 60px; height: 60px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      background: #bfdbfe;
+      margin: auto;
+      transition: transform 0.2s linear;
+    }
+    input, button {
+      padding: 6px 10px;
+      margin-top: 4px;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+      width: 100%;
+    }
+    button { cursor: pointer; }
+    .history { max-height: 200px; overflow-y: auto; font-size: 14px; }
+    .history-item { display: flex; justify-content: space-between; margin-bottom: 6px; }
+    footer { margin-top: 20px; font-size: 12px; color: #666; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Aviator — Crash Game (Demo)</h1>
+      <p style="font-size:12px;color:#555">This is a demo with virtual credits only.</p>
+    </header>
+
+    <div class="layout">
+      <!-- Game board -->
+      <section class="board">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <div style="font-size:12px;color:#666">Balance</div>
+            <div id="balance" style="font-size:20px;font-weight:bold">?1000.00</div>
+          </div>
+          <div style="text-align:right">
+            <div style="font-size:12px;color:#666">Current Multiplier</div>
+            <div id="multiplier" class="multiplier">1.00x</div>
+          </div>
+        </div>
+
+        <div style="margin-top:20px; height:120px; display:flex; align-items:center; justify-content:center;">
+          <div class="plane" id="plane">
+            ??
+          </div>
+        </div>
+
+        <div style="margin-top:20px; display:flex; gap:10px;">
+          <div style="flex:1">
+            <label style="font-size:12px;color:#666">Bet (?)</label>
+            <input type="number" id="bet" value="10" />
+          </div>
+          <div style="flex:1">
+            <label style="font-size:12px;color:#666">Auto Cashout (x)</label>
+            <input type="number" step="0.1" id="autoCashout" value="2.0" />
+          </div>
+          <div style="flex:none;align-self:end;">
+            <button id="actionBtn">START</button>
+          </div>
+        </div>
+
+        <div id="roundResult" style="margin-top:12px;font-size:14px;color:#333;">
+          No result yet.
+        </div>
+      </section>
+
+      <!-- Sidebar -->
+      <aside class="sidebar">
+        <h3>Quick Bets</h3>
+        <div style="margin-top:8px; display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+          <button class="quickBet">?10</button>
+          <button class="quickBet">?20</button>
+          <button class="quickBet">?50</button>
+          <button class="quickBet">?100</button>
+        </div>
+
+        <h4 style="margin-top:16px;">Recent History</h4>
+        <div class="history" id="history"></div>
+      </aside>
+    </div>
+
+    <footer>
+      Built with ?? — demo only, no real money.
+    </footer>
+  </div>
+
+  <script>
+    let balance = 1000;
+    let bet = 10;
+    let autoCashout = 2.0;
+    let isRunning = false;
+    let crashed = false;
+    let multiplier = 1.0;
+    let crashPoint = 0;
+    let raf;
+    let start;
+    let playerCashedOut = false;
+
+    const balanceEl = document.getElementById("balance");
+    const multiplierEl = document.getElementById("multiplier");
+    const planeEl = document.getElementById("plane");
+    const actionBtn = document.getElementById("actionBtn");
+    const betInput = document.getElementById("bet");
+    const autoInput = document.getElementById("autoCashout");
+    const resultEl = document.getElementById("roundResult");
+    const historyEl = document.getElementById("history");
+
+    document.querySelectorAll(".quickBet").forEach(btn => {
+      btn.onclick = () => {
+        bet = Number(btn.textContent.replace("?", ""));
+        betInput.value = bet;
+      }
+    });
+
+    betInput.oninput = () => bet = Number(betInput.value);
+    autoInput.oninput = () => autoCashout = Number(autoInput.value);
+
+    function sampleCrashMultiplier() {
+      const u = Math.random();
+      let crash = Math.pow(1 / (1 - u), 0.8 + (1.3 + Math.random() * 1.7) / 5);
+      if (!isFinite(crash) || crash > 200) crash = 200;
+      if (crash < 1.01) crash = 1.01;
+      return Number(crash.toFixed(2));
+    }
+
+    function startRound() {
+      if (isRunning) return;
+      if (bet <= 0 || bet > balance) { alert("Invalid bet amount or insufficient balance"); return; }
+      balance -= bet;
+      balanceEl.textContent = "?" + balance.toFixed(2);
+      crashPoint = sampleCrashMultiplier();
+      multiplier = 1.0;
+      isRunning = true;
+      crashed = false;
+      playerCashedOut = false;
+      actionBtn.textContent = "CASH OUT";
+      resultEl.textContent = "Round running...";
+      start = performance.now();
+      step(start);
+    }
+
+    function step(now) {
+      let elapsed = (now - start) / 1000;
+      let growth = Math.exp(elapsed * 0.9);
+      let current = 1 + (growth - 1) / 6;
+      if (current > 100) current = 100;
+      multiplier = current;
+      multiplierEl.textContent = multiplier.toFixed(2) + "x";
+      planeEl.style.transform = `translateY(${80 - (multiplier - 1) * 5}px)`;
+
+      if (!playerCashedOut && autoCashout > 0 && multiplier >= autoCashout) {
+        cashOut();
+      }
+
+      if (multiplier >= crashPoint) {
+        endRound(true);
+        return;
+      }
+      raf = requestAnimationFrame(step);
+    }
+
+    function cashOut() {
+      if (!isRunning || playerCashedOut) return;
+      playerCashedOut = true;
+      let winAmount = bet * multiplier;
+      balance += winAmount;
+      balanceEl.textContent = "?" + balance.toFixed(2);
+      endRound(false, winAmount);
+    }
+
+    function endRound(crashedHere, winAmount=0) {
+      cancelAnimationFrame(raf);
+      isRunning = false;
+      crashed = crashedHere;
+      actionBtn.textContent = "START";
+      if (crashedHere) {
+        multiplierEl.classList.add("crashed");
+        resultEl.textContent = `Crashed at ${crashPoint}x — You lost your bet.`;
+        addHistory(`Lost (crashed at ${crashPoint}x)`);
+      } else {
+        multiplierEl.classList.remove("crashed");
+        resultEl.textContent = `Cashed out at ${multiplier.toFixed(2)}x — Won ?${winAmount.toFixed(2)}`;
+        addHistory(`Won ?${winAmount.toFixed(2)} at ${multiplier.toFixed(2)}x`);
+      }
+    }
+
+    function addHistory(text) {
+      const div = document.createElement("div");
+      div.className = "history-item";
+      div.textContent = text;
+      historyEl.prepend(div);
+    }
+
+    actionBtn.onclick = () => {
+      if (!isRunning) startRound();
+      else cashOut();
+    }
+  </script>
+</body>
+</html>
